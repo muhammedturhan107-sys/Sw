@@ -1,27 +1,21 @@
 services:
-  - type: worker
+  - type: web
     name: crayz-store-bot
     runtime: python
-    plan: starter
+    plan: free
     region: frankfurt
     buildCommand: pip install -r requirements.txt
     startCommand: python main.py
+    healthCheckPath: /health
     autoDeploy: true
     envVars:
       - key: BOT_TOKEN
         sync: false
       - key: ADMIN_PASSWORD
         sync: false
+      - key: WEBHOOK_SECRET
+        generateValue: true
       - key: CHANNEL_ID
         value: "@CrXzySTOREnumberone"
       - key: DATABASE_URL
-        fromDatabase:
-          name: crayz-store-db
-          property: connectionString
-
-databases:
-  - name: crayz-store-db
-    databaseName: crayz_store
-    user: crayz_store
-    plan: basic-256mb
-    region: frankfurt
+        sync: false
