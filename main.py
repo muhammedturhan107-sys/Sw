@@ -14,7 +14,8 @@ from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, Message, Update
+from aiohttp import web
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 logging.basicConfig(level=logging.INFO)
@@ -24,6 +25,8 @@ BOT_TOKEN = os.environ["BOT_TOKEN"]
 DATABASE_URL = os.environ["DATABASE_URL"]
 ADMIN_PASSWORD = os.environ["ADMIN_PASSWORD"]
 CHANNEL_ID = os.getenv("CHANNEL_ID", "@CrXzySTOREnumberone")
+WEBHOOK_BASE_URL = os.environ["WEBHOOK_BASE_URL"].rstrip("/")
+WEBHOOK_SECRET = os.environ["WEBHOOK_SECRET"]
 CHANNEL_URL = "https://t.me/CrXzySTOREnumberone"
 MAX_DESCRIPTION = 1800
 
@@ -444,13 +447,46 @@ async def cancel(message: Message, state: FSMContext):
     await message.answer("İşlem iptal edildi.")
 
 
+async def health(request: web.Request):
+    return web.Response(text="Crayz Store is running", status=200)
+
+
+async def telegram_webhook(request: web.Request):
+    if request.headers.get("X-Telegram-Bot-Api-Secret-Token") != WEBHOOK_SECRET:
+        raise web.HTTPUnauthorized()
+    try:
+        payload = await request.json()
+        update = Update.model_validate(payload, context={"bot": bot})
+        await dp.feed_update(bot, update)
+    except Exception:
+        log.exception("Webhook update failed")
+        raise web.HTTPBadRequest()
+    return web.Response(text="ok")
+
+
 async def main():
     await init_db()
     me = await bot.get_me()
-    log.info("Crayz Store started as @%s", me.username)
+    app = web.Application(client_max_size=1024 * 1024)
+    app.router.add_get("/", health)
+    app.router.add_get("/health", health)
+    app.router.add_post("/telegram", telegram_webhook)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "0.0.0.0", int(os.getenv("PORT", "10000")))
+    await site.start()
+    webhook_url = f"{WEBHOOK_BASE_URL}/telegram"
+    await bot.set_webhook(
+        webhook_url,
+        secret_token=WEBHOOK_SECRET,
+        allowed_updates=dp.resolve_used_update_types(),
+        drop_pending_updates=False
+    )
+    log.info("Crayz Store webhook active as @%s at %s", me.username, webhook_url)
     try:
-        await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
+        await asyncio.Event().wait()
     finally:
+        await runner.cleanup()
         if pool:
             await pool.close()
         await bot.session.close()
